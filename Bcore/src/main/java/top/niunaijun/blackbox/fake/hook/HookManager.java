@@ -3,6 +3,10 @@ package top.niunaijun.blackbox.fake.hook;
 import android.util.Log;
 
 import java.util.HashMap;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import top.niunaijun.blackbox.BlackBoxCore;
@@ -86,6 +90,7 @@ import top.niunaijun.blackbox.fake.service.context.ContentServiceStub;
 import top.niunaijun.blackbox.fake.service.context.RestrictionsManagerStub;
 import top.niunaijun.blackbox.fake.service.libcore.OsStub;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.StartupDiagnostics;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 import top.niunaijun.blackbox.fake.service.ISettingsProviderProxy;
 import top.niunaijun.blackbox.fake.service.FeatureFlagUtilsProxy;
@@ -98,7 +103,10 @@ public class HookManager {
 
     private static final HookManager sHookManager = new HookManager();
 
-    private final Map<Class<?>, IInjectHook> mInjectors = new HashMap<>();
+    private final Map<Class<?>, IInjectHook> mInjectors = new LinkedHashMap<>();
+    private final Map<Class<?>, HookStatus> mStatus = new LinkedHashMap<>();
+
+    public enum HookStatus { REGISTERED, SKIPPED_NO_TARGET, INJECTED, VERIFIED, FAILED }
 
     public static HookManager get() {
         return sHookManager;
@@ -224,104 +232,94 @@ public class HookManager {
         injectAll();
     }
 
-    public void checkEnv(Class<?> clazz) {
-        IInjectHook iInjectHook = mInjectors.get(clazz);
-        if (iInjectHook != null && iInjectHook.isBadEnv()) {
-            Log.d(TAG, "checkEnv: " + clazz.getSimpleName() + " is bad env");
-            iInjectHook.injectHook();
+    public synchronized void checkEnv(Class<?> clazz) {
+        IInjectHook hook = mInjectors.get(clazz);
+        if (hook == null) return;
+        try {
+            if (hook.isBadEnv() || mStatus.get(clazz) == HookStatus.FAILED) install(hook);
+        } catch (Throwable failure) {
+            mStatus.put(clazz, HookStatus.FAILED);
+            StartupDiagnostics.failure("hook-check", "hook=" + clazz.getSimpleName(), failure);
         }
     }
 
-    public void checkAll() {
-        for (Class<?> aClass : mInjectors.keySet()) {
-            IInjectHook iInjectHook = mInjectors.get(aClass);
-            if (iInjectHook != null && iInjectHook.isBadEnv()) {
-                Log.d(TAG, "checkEnv: " + aClass.getSimpleName() + " is bad env");
-                iInjectHook.injectHook();
+    public synchronized void checkAll() {
+        for (Class<?> clazz : new ArrayList<>(mInjectors.keySet())) checkEnv(clazz);
+    }
+
+    synchronized void addInjector(IInjectHook hook) {
+        mInjectors.put(hook.getClass(), hook);
+        mStatus.put(hook.getClass(), HookStatus.REGISTERED);
+    }
+
+    synchronized void injectAll() {
+        for (IInjectHook hook : mInjectors.values()) install(hook);
+    }
+
+    private void install(IInjectHook hook) {
+        Class<?> type = hook.getClass();
+        try {
+            hook.injectHook();
+            if (hook instanceof ClassInvocationStub && !((ClassInvocationStub) hook).hasInjectionTarget()) {
+                mStatus.put(type, HookStatus.SKIPPED_NO_TARGET);
+            } else if (hook instanceof ClassInvocationStub && !((ClassInvocationStub) hook).isInjectionComplete()) {
+                throw new IllegalStateException("Proxy injection did not complete");
+            } else if (hook.isBadEnv()) {
+                throw new IllegalStateException("Hook target verification failed");
+            } else {
+                // Only hooks with an audited target-identity check are called VERIFIED.
+                mStatus.put(type, criticalHooks().contains(type) ? HookStatus.VERIFIED : HookStatus.INJECTED);
             }
+            StartupDiagnostics.event("hook", "hook=" + type.getSimpleName() + " status=" + mStatus.get(type));
+        } catch (Throwable failure) {
+            mStatus.put(type, HookStatus.FAILED);
+            StartupDiagnostics.failure("hook-failed", "hook=" + type.getSimpleName(), failure);
         }
     }
 
-    void addInjector(IInjectHook injectHook) {
-        mInjectors.put(injectHook.getClass(), injectHook);
+    private List<Class<?>> criticalHooks() {
+        List<Class<?>> result = new ArrayList<>();
+        result.add(OsStub.class);
+        result.add(IActivityManagerProxy.class);
+        result.add(IPackageManagerProxy.class);
+        result.add(HCallbackProxy.class);
+        result.add(AppInstrumentation.class);
+        if (BuildCompat.isQ()) result.add(IActivityTaskManagerProxy.class);
+        // Content providers are wrapped when acquired by ContentProviderDelegate, not by the
+        // inert IContentProviderProxy registration. That per-provider path needs device coverage.
+        return result;
     }
 
-    void injectAll() {
-        for (IInjectHook value : mInjectors.values()) {
+    public synchronized boolean areCriticalHooksInstalled() {
+        boolean installed = true;
+        for (Class<?> type : criticalHooks()) {
+            IInjectHook hook = mInjectors.get(type);
             try {
-                Slog.d(TAG, "hook: " + value);
-                value.injectHook();
-            } catch (Exception e) {
-                Slog.d(TAG, "hook error: " + value);
-                
-                handleHookError(value, e);
-            }
-        }
-    }
-
-    
-    private void handleHookError(IInjectHook hook, Exception e) {
-        String hookName = hook.getClass().getSimpleName();
-        
-        
-        Slog.e(TAG, "Hook failed: " + hookName + " - " + e.getMessage(), e);
-        
-        
-        if (hookName.contains("ActivityManager") || 
-            hookName.contains("PackageManager") ||
-            hookName.contains("WebView") ||
-            hookName.contains("ContentProvider")) {
-            
-            Slog.w(TAG, "Critical hook failed: " + hookName + ", attempting recovery");
-            
-            try {
-                
-                if (hook.isBadEnv()) {
-                    Slog.d(TAG, "Attempting to recover hook: " + hookName);
-                    hook.injectHook();
+                if (hook == null || mStatus.get(type) != HookStatus.VERIFIED || hook.isBadEnv()) {
+                    installed = false;
+                    if (hook != null) mStatus.put(type, HookStatus.FAILED);
+                    StartupDiagnostics.event("critical-hook-unavailable", "hook=" + type.getSimpleName());
                 }
-            } catch (Exception recoveryException) {
-                Slog.e(TAG, "Hook recovery failed: " + hookName, recoveryException);
+            } catch (Throwable failure) {
+                installed = false;
+                mStatus.put(type, HookStatus.FAILED);
+                StartupDiagnostics.failure("critical-hook-check", "hook=" + type.getSimpleName(), failure);
             }
         }
+        return installed;
     }
 
-    
-    public boolean areCriticalHooksInstalled() {
-        String[] criticalHooks = {
-            "IActivityManagerProxy",
-            "IPackageManagerProxy",
-            "IContentProviderProxy"
-        };
-        
-        for (String hookName : criticalHooks) {
-            boolean found = false;
-            for (Class<?> hookClass : mInjectors.keySet()) {
-                if (hookClass.getSimpleName().equals(hookName)) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                Slog.w(TAG, "Critical hook missing: " + hookName);
-                return false;
-            }
+    public synchronized Map<String, HookStatus> getHookStatuses() {
+        Map<String, HookStatus> result = new LinkedHashMap<>();
+        for (Map.Entry<Class<?>, HookStatus> entry : mStatus.entrySet()) {
+            result.put(entry.getKey().getSimpleName(), entry.getValue());
         }
-        
-        Slog.d(TAG, "All critical hooks are installed");
-        return true;
+        return Collections.unmodifiableMap(result);
     }
 
-    
-    public void reinitializeHooks() {
-        Slog.d(TAG, "Reinitializing all hooks");
-        
-        
-        mInjectors.clear();
-        
-        
-        init();
-        
-        Slog.d(TAG, "Hook reinitialization completed");
+    public synchronized void reinitializeHooks() {
+        // Reuse the original proxy/base pair; reconstructing proxies around our own proxy can recurse.
+        if (mInjectors.isEmpty()) init();
+        else checkAll();
     }
 }

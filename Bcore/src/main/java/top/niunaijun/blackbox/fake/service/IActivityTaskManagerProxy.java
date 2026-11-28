@@ -38,7 +38,7 @@ public class IActivityTaskManagerProxy extends BinderInvocationStub {
 
     @Override
     public boolean isBadEnv() {
-        return false;
+        return getProxyInvocation() == null || BRActivityTaskManager.getWithException().getService() != getProxyInvocation();
     }
 
     

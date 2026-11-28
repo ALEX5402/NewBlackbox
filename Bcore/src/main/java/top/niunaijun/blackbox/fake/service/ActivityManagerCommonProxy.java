@@ -1,5 +1,6 @@
 package top.niunaijun.blackbox.fake.service;
 
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -19,6 +20,7 @@ import top.niunaijun.blackbox.fake.provider.FileProviderHandler;
 import top.niunaijun.blackbox.utils.ComponentUtils;
 import top.niunaijun.blackbox.utils.MethodParameterUtils;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.StartupDiagnostics;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 import top.niunaijun.blackbox.utils.compat.StartActivityCompat;
 
@@ -34,8 +36,8 @@ public class ActivityManagerCommonProxy {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             MethodParameterUtils.replaceFirstAppPkg(args);
             Intent intent = getIntent(args);
-            Slog.d(TAG, "Hook in : " + intent);
-            assert intent != null;
+            if (intent == null) return method.invoke(who, args);
+            // Never log Intent.toString(): login URLs and extras can contain credentials.
             
             
             if (intent.getParcelableExtra("_B_|_target_") != null) {
@@ -78,28 +80,36 @@ public class ActivityManagerCommonProxy {
                     GET_META_DATA,
                     StartActivityCompat.getResolvedType(args),
                     BActivityThread.getUserId());
+            if (resolveInfo == null && intent.getPackage() == null && intent.getComponent() == null) {
+                // Try the caller without mutating the original external intent.
+                Intent selfIntent = new Intent(intent).setPackage(BActivityThread.getAppPackageName());
+                resolveInfo = BlackBoxCore.getBPackageManager().resolveActivity(selfIntent,
+                        GET_META_DATA, StartActivityCompat.getResolvedType(args), BActivityThread.getUserId());
+            }
             if (resolveInfo == null) {
-                String origPackage = intent.getPackage();
-                if (intent.getPackage() == null && intent.getComponent() == null) {
-                    intent.setPackage(BActivityThread.getAppPackageName());
-                } else {
-                    origPackage = intent.getPackage();
+                Intent routingIntent = intent.getSelector() == null ? intent : intent.getSelector();
+                String targetPackage = routingIntent.getComponent() != null
+                        ? routingIntent.getComponent().getPackageName() : routingIntent.getPackage();
+                if (targetPackage != null) {
+                    // Query virtual installation state, never the host-package fallback used by
+                    // BPackageManager.isInstalled(). Unavailable state must not leak to a real app.
+                    boolean ownPackage = targetPackage.equals(BActivityThread.getAppPackageName());
+                    boolean virtualPackage = ownPackage || BlackBoxCore.getBPackageManager()
+                            .getService().isInstalled(targetPackage, BActivityThread.getUserId());
+                    if (virtualPackage) {
+                        StartupDiagnostics.event("activity_route_rejected", "unresolved virtual package="
+                                + targetPackage + " user=" + BActivityThread.getUserId());
+                        throw new ActivityNotFoundException("Virtual activity could not be resolved in " + targetPackage);
+                    }
                 }
-                resolveInfo = BlackBoxCore.getBPackageManager().resolveActivity(
-                        intent,
-                        GET_META_DATA,
-                        StartActivityCompat.getResolvedType(args),
-                        BActivityThread.getUserId());
-                if (resolveInfo == null) {
-                    intent.setPackage(origPackage);
-                    return method.invoke(who, args);
-                }
+                StartupDiagnostics.event("activity_route_external", "user=" + BActivityThread.getUserId());
+                return method.invoke(who, args);
             }
 
 
             intent.setExtrasClassLoader(who.getClass().getClassLoader());
             intent.setComponent(new ComponentName(resolveInfo.activityInfo.packageName, resolveInfo.activityInfo.name));
-            BlackBoxCore.getBActivityManager().startActivityAms(BActivityThread.getUserId(),
+            return BlackBoxCore.getBActivityManager().startActivityAms(BActivityThread.getUserId(),
                     StartActivityCompat.getIntent(args),
                     StartActivityCompat.getResolvedType(args),
                     StartActivityCompat.getResultTo(args),
@@ -107,7 +117,6 @@ public class ActivityManagerCommonProxy {
                     StartActivityCompat.getRequestCode(args),
                     StartActivityCompat.getFlags(args),
                     StartActivityCompat.getOptions(args));
-            return 0;
         }
 
         private Intent getIntent(Object[] args) {
@@ -117,7 +126,8 @@ public class ActivityManagerCommonProxy {
             } else {
                 index = 2;
             }
-            if (args[index] instanceof Intent) {
+            if (args == null) return null;
+            if (index < args.length && args[index] instanceof Intent) {
                 return (Intent) args[index];
             }
             for (Object arg : args) {
@@ -139,8 +149,31 @@ public class ActivityManagerCommonProxy {
             IBinder resultTo = (IBinder) args[index++];
             Bundle options = (Bundle) args[index];
             
-            if (!ComponentUtils.isSelf(intents)) {
-                return method.invoke(who, args);
+            if (intents == null || intents.length == 0) return method.invoke(who, args);
+            boolean virtual = false;
+            boolean external = false;
+            for (int i = 0; i < intents.length; i++) {
+                Intent intent = intents[i];
+                ResolveInfo result = BlackBoxCore.getBPackageManager().resolveActivity(intent,
+                        GET_META_DATA, resolvedTypes == null ? null : resolvedTypes[i], BActivityThread.getUserId());
+                if (result != null) {
+                    virtual = true;
+                } else {
+                    Intent routingIntent = intent.getSelector() == null ? intent : intent.getSelector();
+                    String targetPackage = routingIntent.getComponent() != null
+                            ? routingIntent.getComponent().getPackageName() : routingIntent.getPackage();
+                    if (targetPackage != null && (targetPackage.equals(BActivityThread.getAppPackageName())
+                            || BlackBoxCore.getBPackageManager().getService().isInstalled(targetPackage, BActivityThread.getUserId()))) {
+                        throw new ActivityNotFoundException("Unresolved virtual activity in activity stack");
+                    }
+                    external = true;
+                }
+            }
+            if (!virtual) return method.invoke(who, args);
+            if (external) {
+                // Splitting a back-stack request changes its semantics, and forwarding it can
+                // launch real copies of virtual apps. Require a separate external launch.
+                throw new ActivityNotFoundException("Mixed virtual/external activity stack is unsupported");
             }
 
             for (Intent intent : intents) {

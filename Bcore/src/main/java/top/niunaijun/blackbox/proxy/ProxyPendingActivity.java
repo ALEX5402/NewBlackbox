@@ -7,9 +7,8 @@ import android.os.Bundle;
 import androidx.annotation.Nullable;
 
 import top.niunaijun.blackbox.BlackBoxCore;
-import top.niunaijun.blackbox.app.BActivityThread;
+import top.niunaijun.blackbox.utils.StartupDiagnostics;
 import top.niunaijun.blackbox.proxy.record.ProxyPendingRecord;
-import top.niunaijun.blackbox.utils.Slog;
 
 
 public class ProxyPendingActivity extends Activity {
@@ -20,12 +19,18 @@ public class ProxyPendingActivity extends Activity {
         super.onCreate(savedInstanceState);
         finish();
         ProxyPendingRecord pendingActivityRecord = ProxyPendingRecord.create(getIntent());
-        Slog.d(TAG, "ProxyPendingActivity: " + pendingActivityRecord);
-        if (pendingActivityRecord.mTarget == null)
-            return;
-        pendingActivityRecord.mTarget.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        pendingActivityRecord.mTarget.setExtrasClassLoader(BlackBoxCore.getApplication().getClassLoader());
-        startActivity(pendingActivityRecord.mTarget);
+        if (pendingActivityRecord.mTarget == null || pendingActivityRecord.mUserId < 0) return;
+        Intent target = new Intent(pendingActivityRecord.mTarget);
+        target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        StartupDiagnostics.event("pending_activity_callback", "user=" + pendingActivityRecord.mUserId);
+        try {
+            // Never use this Activity's process identity: it may have been recycled.
+            BlackBoxCore.getBActivityManager().getService()
+                    .startActivity(target, pendingActivityRecord.mUserId);
+        } catch (Exception error) {
+            StartupDiagnostics.failure("pending_activity_callback", "delivery failed user="
+                    + pendingActivityRecord.mUserId, error);
+        }
     }
 
     public static class P0 extends ProxyPendingActivity {

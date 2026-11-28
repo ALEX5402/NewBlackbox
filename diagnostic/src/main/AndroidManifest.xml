@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries><package android:name="dev.aetherbox.authfixture" /></queries>
+    <application android:name=".DiagnosticApplication" android:label="AetherBox Diagnostic"
+        android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:networkSecurityConfig="@xml/network_security_config">
+        <provider android:name=".StartupProbeProvider" android:authorities="${applicationId}.startup"
+            android:exported="false" />
+        <activity android:name=".DiagnosticActivity" android:exported="true" android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aetherbox-diagnostic" android:host="callback" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".SecondaryActivity" android:process=":probe" android:exported="false" />
+    </application>
+</manifest>

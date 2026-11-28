@@ -17,12 +17,12 @@ public class BuildCompat {
 
     
     public static boolean isU() {
-        return Build.VERSION.SDK_INT >= 33 || (Build.VERSION.SDK_INT >= 32 && Build.VERSION.PREVIEW_SDK_INT == 1);
+        return AndroidVersion.isAtLeast(Build.VERSION.SDK_INT, getPreviewSDKInt(), 34);
     }
 
     
     public static boolean isTiramisu() {
-        return Build.VERSION.SDK_INT >= 32 || (Build.VERSION.SDK_INT >= 31 && Build.VERSION.PREVIEW_SDK_INT == 1);
+        return AndroidVersion.isAtLeast(Build.VERSION.SDK_INT, getPreviewSDKInt(), 33);
     }
 
     

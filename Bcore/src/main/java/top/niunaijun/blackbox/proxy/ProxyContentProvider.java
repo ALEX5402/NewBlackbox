@@ -31,6 +31,7 @@ public class ProxyContentProvider extends ContentProvider {
             BlackBoxCore.currentActivityThread().initProcess(appConfig);
 
             Bundle bundle = new Bundle();
+            bundle.putInt("_Black_|_pid_", android.os.Process.myPid());
             BundleCompat.putBinder(bundle, "_Black_|_client_", BlackBoxCore.currentActivityThread());
             return bundle;
         }

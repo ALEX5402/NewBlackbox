@@ -37,6 +37,7 @@ public abstract class ClientConfiguration {
 
     
     public String getLogSenderChatId() {
-        return "-1003719573856";
+        // External reporting is opt-in for an embedding application, never a bundled destination.
+        return null;
     }
 }

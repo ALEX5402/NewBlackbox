@@ -135,6 +135,7 @@ public class MethodParameterUtils {
 
 
     public static void getAllInterfaces(Class clazz, HashSet<Class<?>> interfaceCollection) {
+        if (clazz == null || clazz == Object.class) return;
         Class<?>[] classes = clazz.getInterfaces();
         if (classes.length != 0) {
             interfaceCollection.addAll(Arrays.asList(classes));

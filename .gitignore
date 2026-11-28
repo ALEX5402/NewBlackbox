@@ -17,6 +17,10 @@
 *.logcat
 .vscode
 /build
+**/build/
+__pycache__/
+*.pyc
+/device-evidence/
 /captures
 .externalNativeBuild
 .cxx

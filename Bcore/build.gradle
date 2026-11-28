@@ -4,6 +4,7 @@ android {
     namespace 'top.niunaijun.blackbox'
 
     compileSdk rootProject.ext.compileSdkVersion
+    ndkVersion "29.0.13846066"
 
 
     aidlPackagedList "android/app/IServiceConnection.aidl"
@@ -35,7 +36,6 @@ android {
         ndkBuild {
             path 'src/main/cpp/Android.mk'
         }
-        ndkVersion = "29.0.13846066"
     }
 
     compileOptions {
@@ -97,6 +97,7 @@ tasks.withType(Javadoc) {
 
 
 dependencies {
+    testImplementation libs.junit
     implementation fileTree(dir: "libs", include: ["*.jar", "*.aar"])
   implementation 'com.google.android.material:material:1.3.0'
     implementation(project(":black-reflection"))

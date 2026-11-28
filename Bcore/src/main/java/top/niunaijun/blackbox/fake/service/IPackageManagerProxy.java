@@ -71,7 +71,15 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
     @Override
     public boolean isBadEnv() {
-        return false;
+        if (getProxyInvocation() == null || BRActivityThread.getWithException().sPackageManager() != getProxyInvocation()) return true;
+        Object systemContext = BRActivityThread.getWithException(BlackBoxCore.mainThread()).getSystemContext();
+        PackageManager manager = BRContextImpl.getWithException(systemContext).mPackageManager();
+        if (manager == null) return true;
+        try {
+            return Reflector.on("android.app.ApplicationPackageManager").field("mPM").get(manager) != getProxyInvocation();
+        } catch (Exception failure) {
+            throw new IllegalStateException("Cannot verify PackageManager.mPM", failure);
+        }
     }
 
     @Override
