@@ -64,11 +64,8 @@ import top.niunaijun.blackbox.utils.compat.BuildCompat;
 import top.niunaijun.blackbox.utils.compat.BundleCompat;
 
 import top.niunaijun.blackbox.utils.provider.ProviderCall;
-import top.niunaijun.blackbox.utils.StackTraceFilter;
 import top.niunaijun.blackbox.utils.SocialMediaAppCrashPrevention;
 import top.niunaijun.blackbox.utils.DexCrashPrevention;
-import top.niunaijun.blackbox.utils.NativeCrashPrevention;
-import top.niunaijun.blackbox.utils.CrashMonitor;
 import top.niunaijun.blackbox.utils.StoragePermissionHelper;
 import top.niunaijun.blackbox.utils.LogSender;
 
@@ -86,11 +83,12 @@ public class BlackBoxCore extends ClientConfiguration {
     static {
         try {
             
+            // Keep Android's original crash handler; the old heuristic handlers suppressed
+            // exceptions, mutated original stacks, or attempted recovery after thread death.
             SimpleCrashFix.installSimpleFix();
             Slog.d(TAG, "Simple crash fix installed at class loading time");
             
-            StackTraceFilter.install();
-            Slog.d(TAG, "Stack trace filter installed at class loading time");
+
             
             SocialMediaAppCrashPrevention.initialize();
             Slog.d(TAG, "Social media app crash prevention initialized at class loading time");
@@ -98,13 +96,11 @@ public class BlackBoxCore extends ClientConfiguration {
             DexCrashPrevention.initialize();
             Slog.d(TAG, "DEX crash prevention initialized at class loading time");
             
-            NativeCrashPrevention.initialize();
-            Slog.d(TAG, "Native crash prevention initialized at class loading time");
+
             
-            CrashMonitor.initialize();
-            Slog.d(TAG, "Comprehensive crash monitoring initialized at class loading time");
+
         } catch (Exception e) {
-            Slog.w(TAG, "Failed to install simple crash fix or stack trace filter at class loading: " + e.getMessage());
+            Slog.w(TAG, "Failed to initialize startup diagnostics: " + e.getMessage());
         }
     }
     private ProcessType mProcessType;
@@ -1138,7 +1134,7 @@ public class BlackBoxCore extends ClientConfiguration {
         try {
             
             if (packageName.equals(getHostPkg())) {
-                return new InstallResult().installError("Cannot clone BlackBox app from within BlackBox. This would create infinite recursion and is not allowed for security reasons.");
+                return new InstallResult().installError("Cannot clone AetherBox app from within AetherBox. This would create infinite recursion and is not allowed for security reasons.");
             }
             
             PackageInfo packageInfo = getPackageManager().getPackageInfo(packageName, 0);
@@ -1156,7 +1152,7 @@ public class BlackBoxCore extends ClientConfiguration {
             if (packageInfo != null) {
                 String packageName = packageInfo.packageName;
                 if (packageName.equals(getHostPkg())) {
-                    return new InstallResult().installError("Cannot clone BlackBox app from within BlackBox. This would create infinite recursion and is not allowed for security reasons.");
+                    return new InstallResult().installError("Cannot clone AetherBox app from within AetherBox. This would create infinite recursion and is not allowed for security reasons.");
                 }
             }
         } catch (Exception e) {
@@ -1473,7 +1469,7 @@ public class BlackBoxCore extends ClientConfiguration {
     private void initNotificationManager() {
         NotificationManager nm = (NotificationManager) BlackBoxCore.getContext().getSystemService(Context.NOTIFICATION_SERVICE);
         String CHANNEL_ONE_ID = BlackBoxCore.getContext().getPackageName() + ".blackbox_core";
-        String CHANNEL_ONE_NAME = "blackbox_core";
+        String CHANNEL_ONE_NAME = "AetherBox";
         if (BuildCompat.isOreo()) {
             NotificationChannel notificationChannel = new NotificationChannel(CHANNEL_ONE_ID,
                     CHANNEL_ONE_NAME, NotificationManager.IMPORTANCE_HIGH);
@@ -2070,7 +2066,10 @@ public class BlackBoxCore extends ClientConfiguration {
 
     public void sendLogs(String caption, boolean async, LogSendListener listener) {
         String chatId = mClientConfiguration != null ? mClientConfiguration.getLogSenderChatId() : null;
-        if (chatId == null || chatId.isEmpty()) return;
+        if (chatId == null || chatId.isEmpty()) {
+            if (listener != null) listener.onFailure("External log uploads are disabled");
+            return;
+        }
 
         Runnable sendTask = () -> {
             try {
@@ -2084,17 +2083,21 @@ public class BlackBoxCore extends ClientConfiguration {
 
                 try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tempLog)) {
                     
-                    String header = "Caption: " + caption + "\n\n" + deviceInfo + "\n\n--- LOGCAT ---\n";
+                    String header = "AetherBox structured diagnostics\n\n" + deviceInfo + "\n\n--- LOGCAT ---\n";
                     fos.write(header.getBytes("UTF-8"));
                     
                     
-                    java.lang.Process process = Runtime.getRuntime().exec("logcat -d -v threadtime");
-                    try (java.io.InputStream in = process.getInputStream()) {
-                        byte[] buffer = new byte[8192];
-                        int len;
-                        while ((len = in.read(buffer)) != -1) {
-                            fos.write(buffer, 0, len);
+                    java.lang.Process process = Runtime.getRuntime().exec(new String[] {
+                            "logcat", "-d", "-v", "threadtime", "AetherBoxStartup:I", "AetherBoxGuest:I", "*:S"});
+                    try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            String safe = top.niunaijun.blackbox.utils.DiagnosticRedactor.redact(line) + "\n";
+                            fos.write(safe.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                         }
+                    } finally {
+                        process.destroy();
                     }
                     fos.flush();
                 }
@@ -2126,7 +2129,7 @@ public class BlackBoxCore extends ClientConfiguration {
                             }
                             
                             builder.setSmallIcon(android.R.drawable.stat_notify_error)
-                                   .setContentTitle("BlackBox Log Upload Failed")
+                                   .setContentTitle("AetherBox Log Upload Failed")
                                    .setContentText(error)
                                    .setAutoCancel(true);
                                    
@@ -2157,7 +2160,7 @@ public class BlackBoxCore extends ClientConfiguration {
                             }
 
                             builder.setSmallIcon(android.R.drawable.stat_sys_upload_done)
-                                   .setContentTitle("BlackBox Log Upload")
+                                   .setContentTitle("AetherBox Log Upload")
                                    .setContentText("Logs sent successfully")
                                    .setAutoCancel(true);
 

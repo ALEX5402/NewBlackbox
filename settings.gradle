@@ -1,6 +1,5 @@
 pluginManagement {
     repositories {
-        maven { url "https://www.jitpack.io" }
 
         google()
         google {
@@ -17,15 +16,17 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven { url "https://www.jitpack.io" }
         google()
         mavenCentral()
+        maven { url "https://jitpack.io" }
     }
 }
 
-rootProject.name = "NewBlackbox"
+rootProject.name = "AetherBox"
 
 include ':app'
 include(":black-reflection")
 include(":compiler")
 include ':Bcore'
+
+include ':diagnostic', ':auth-fixture'

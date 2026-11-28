@@ -1,0 +1,21 @@
+plugins { alias(libs.plugins.android.application) }
+android {
+    namespace 'dev.aetherbox.authfixture'
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId 'dev.aetherbox.authfixture'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    applicationVariants.configureEach { variant ->
+        variant.outputs.configureEach { output ->
+            output.outputFileName = "AetherBox_AuthFixture_${variant.name}.apk"
+        }
+    }
+}

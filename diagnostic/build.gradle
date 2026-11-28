@@ -1,0 +1,35 @@
+plugins { alias(libs.plugins.android.application) }
+
+android {
+    namespace 'dev.aetherbox.diagnostic'
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId 'dev.aetherbox.diagnostic'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+    buildFeatures { buildConfig true }
+    flavorDimensions 'startup'
+    productFlavors {
+        normal {
+            dimension 'startup'
+            buildConfigField 'boolean', 'FAIL_STARTUP', 'false'
+        }
+        failing {
+            dimension 'startup'
+            applicationIdSuffix '.failing'
+            buildConfigField 'boolean', 'FAIL_STARTUP', 'true'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    applicationVariants.configureEach { variant ->
+        variant.outputs.configureEach { output ->
+            output.outputFileName = "AetherBox_Diagnostic_${variant.name}.apk"
+        }
+    }
+}

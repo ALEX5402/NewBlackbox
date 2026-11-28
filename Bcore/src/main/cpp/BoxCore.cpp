@@ -29,36 +29,40 @@ struct {
 
 
 JNIEnv *getEnv() {
-    JNIEnv *env;
-    VMEnv.vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+    JNIEnv *env = nullptr;
+    if (VMEnv.vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) return nullptr;
     return env;
 }
 
 JNIEnv *ensureEnvCreated() {
     JNIEnv *env = getEnv();
     if (env == NULL) {
-        VMEnv.vm->AttachCurrentThread(&env, NULL);
+        if (VMEnv.vm->AttachCurrentThread(&env, NULL) != JNI_OK) return nullptr;
     }
     return env;
 }
 
 int BoxCore::getCallingUid(JNIEnv *env, int orig) {
     env = ensureEnvCreated();
+    if (!env) return orig;
     return env->CallStaticIntMethod(VMEnv.NativeCoreClass, VMEnv.getCallingUidId, orig);
 }
 
 jstring BoxCore::redirectPathString(JNIEnv *env, jstring path) {
     env = ensureEnvCreated();
+    if (!env) return path;
     return (jstring) env->CallStaticObjectMethod(VMEnv.NativeCoreClass, VMEnv.redirectPathString, path);
 }
 
 jobject BoxCore::redirectPathFile(JNIEnv *env, jobject path) {
     env = ensureEnvCreated();
+    if (!env) return path;
     return env->CallStaticObjectMethod(VMEnv.NativeCoreClass, VMEnv.redirectPathFile, path);
 }
 
 jlongArray BoxCore::loadEmptyDex(JNIEnv *env) {
     env = ensureEnvCreated();
+    if (!env) return nullptr;
     return (jlongArray) env->CallStaticObjectMethod(VMEnv.NativeCoreClass, VMEnv.loadEmptyDex);
 }
 
@@ -88,14 +92,22 @@ void hideXposed(JNIEnv *env, jclass clazz) {
 void init(JNIEnv *env, jobject clazz, jint api_level) {
     ALOGD("NativeCore init.");
     VMEnv.api_level = api_level;
-    VMEnv.NativeCoreClass = (jclass) env->NewGlobalRef(env->FindClass(VMCORE_CLASS));
+    jclass coreClass = env->FindClass(VMCORE_CLASS);
+    if (!coreClass) return;
+    VMEnv.NativeCoreClass = (jclass) env->NewGlobalRef(coreClass);
+    env->DeleteLocalRef(coreClass);
+    if (!VMEnv.NativeCoreClass) return;
     VMEnv.getCallingUidId = env->GetStaticMethodID(VMEnv.NativeCoreClass, "getCallingUid", "(I)I");
+    if (!VMEnv.getCallingUidId) return;
     VMEnv.redirectPathString = env->GetStaticMethodID(VMEnv.NativeCoreClass, "redirectPath",
                                                       "(Ljava/lang/String;)Ljava/lang/String;");
+    if (!VMEnv.redirectPathString) return;
     VMEnv.redirectPathFile = env->GetStaticMethodID(VMEnv.NativeCoreClass, "redirectPath",
                                                     "(Ljava/io/File;)Ljava/io/File;");
+    if (!VMEnv.redirectPathFile) return;
     VMEnv.loadEmptyDex = env->GetStaticMethodID(VMEnv.NativeCoreClass, "loadEmptyDex",
                                                 "()[J");
+    if (!VMEnv.loadEmptyDex) return;
 
     JniHook::InitJniHook(env, api_level);
 }
@@ -170,6 +182,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
         return JNI_EVERSION;
     }
-    registerMethod(env);
+    if (!registerNatives(env) || env->ExceptionCheck()) {
+        ALOGE("AetherBox native registration failed");
+        return JNI_ERR;
+    }
     return JNI_VERSION_1_6;
 }

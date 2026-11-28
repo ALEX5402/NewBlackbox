@@ -16,6 +16,7 @@ import top.niunaijun.blackbox.utils.compat.DexFileCompat;
 
 import top.niunaijun.blackbox.core.system.JarManager;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.StartupDiagnostics;
 
 
 public class NativeCore {
@@ -23,7 +24,13 @@ public class NativeCore {
 
     static {
 
-        System.loadLibrary("blackbox");
+        try {
+            System.loadLibrary("blackbox");
+            StartupDiagnostics.event("native-library-loaded", "library=blackbox");
+        } catch (UnsatisfiedLinkError error) {
+            StartupDiagnostics.failure("native-library-load-failed", "library=blackbox", error);
+            throw error;
+        }
     }
 
     public static native void init(int apiLevel);

@@ -56,8 +56,6 @@ import top.niunaijun.blackbox.utils.compat.ParceledListSliceCompat;
 import top.niunaijun.blackbox.utils.compat.TaskDescriptionCompat;
 import top.niunaijun.blackbox.utils.Slog;
 
-import static android.content.Context.RECEIVER_EXPORTED;
-import static android.content.Context.RECEIVER_NOT_EXPORTED;
 import static android.content.pm.PackageManager.GET_META_DATA;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 
@@ -500,16 +498,20 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             int type = (int) args[0];
-            Intent[] intents = (Intent[]) args[getIntentsIndex(args)];
+            int intentsIndex = getIntentsIndex(args);
+            Intent[] originalIntents = (Intent[]) args[intentsIndex];
             MethodParameterUtils.replaceFirstAppPkg(args);
+            if (originalIntents == null) return method.invoke(who, args);
+            Intent[] intents = originalIntents.clone();
+            args[intentsIndex] = intents;
 
             for (int i = 0; i < intents.length; i++) {
                 Intent intent = intents[i];
                 switch (type) {
                     case ActivityManagerCompat.INTENT_SENDER_ACTIVITY:
-                        Intent shadow = new Intent();
-                        shadow.setComponent(new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.getProxyPendingActivity(BActivityThread.getAppPid())));
-                        ProxyPendingRecord.saveStub(shadow, intent, BActivityThread.getUserId());
+                        if (!isVirtualTarget(intent)) break;
+                        Intent shadow = ProxyPendingRecord.createShadow(intent,
+                                BActivityThread.getUserId(), BActivityThread.getAppPackageName());
                         intents[i] = shadow;
                         break;
                 }
@@ -517,12 +519,26 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             IInterface invoke = (IInterface) method.invoke(who, args);
             if (invoke != null) {
                 String[] packagesForUid = BPackageManager.get().getPackagesForUid(BActivityThread.getCallingBUid());
-                if (packagesForUid.length < 1) {
+                if (packagesForUid == null || packagesForUid.length < 1) {
                     packagesForUid = new String[]{BlackBoxCore.getHostPkg()};
                 }
                 BlackBoxCore.getBActivityManager().getIntentSender(invoke.asBinder(), packagesForUid[0], BActivityThread.getCallingBUid());
             }
             return invoke;
+        }
+
+        private boolean isVirtualTarget(Intent intent) throws android.os.RemoteException {
+            if (intent == null) return false;
+            int userId = BActivityThread.getUserId();
+            Intent routingIntent = intent.getSelector() == null ? intent : intent.getSelector();
+            String targetPackage = routingIntent.getComponent() != null
+                    ? routingIntent.getComponent().getPackageName() : routingIntent.getPackage();
+            if (targetPackage != null) {
+                return targetPackage.equals(BActivityThread.getAppPackageName())
+                        || BlackBoxCore.getBPackageManager().getService().isInstalled(targetPackage, userId);
+            }
+            return BlackBoxCore.getBPackageManager().getService()
+                    .resolveActivity(intent, GET_META_DATA, intent.getType(), userId) != null;
         }
 
         private int getIntentsIndex(Object[] args) {
@@ -649,7 +665,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            return 0;
+            return method.invoke(who, args);
         }
     }
 
@@ -676,14 +692,8 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 args[getPermissionIndex()] = null;
             }
 
-            if (BuildCompat.isU()) {
-                int flagsIndex = args.length - 1;
-                int flags = (int)args[flagsIndex];
-                if((flags & RECEIVER_NOT_EXPORTED) == 0 && (flags & RECEIVER_EXPORTED) == 0){
-                    flags |= RECEIVER_NOT_EXPORTED;
-                }
-                args[flagsIndex] = flags;
-            }
+            // Preserve the caller's receiver export flags. The framework applies the
+            // host target-SDK policy; defaulting to NOT_EXPORTED breaks external broadcasts.
 
             return method.invoke(who, args);
         }

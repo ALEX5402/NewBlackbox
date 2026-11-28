@@ -5,6 +5,7 @@ import android.util.Log;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
@@ -19,6 +20,7 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
     private Object mBase;
     private Object mProxyInvocation;
     private boolean onlyProxy;
+    private boolean mInjectionComplete;
 
     protected abstract Object getWho();
 
@@ -40,31 +42,41 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
         onlyProxy = o;
     }
 
-    @Override
-    public void injectHook() {
-        mBase = getWho();
-        
-        if (mBase == null) {
-            return;
-        }
-        mProxyInvocation = Proxy.newProxyInstance(mBase.getClass().getClassLoader(), MethodParameterUtils.getAllInterface(mBase.getClass()), this);
-        if (!onlyProxy) {
-            inject(mBase, mProxyInvocation);
-        }
+    public final boolean hasInjectionTarget() {
+        return mBase != null && mProxyInvocation != null;
+    }
 
-        onBindMethod();
-        Class<?>[] declaredClasses = this.getClass().getDeclaredClasses();
-        for (Class<?> declaredClass : declaredClasses) {
-            initAnnotation(declaredClass);
+    public final boolean isInjectionComplete() {
+        return mInjectionComplete;
+    }
+
+    @Override
+    public synchronized void injectHook() {
+        if (mInjectionComplete && !isBadEnv()) return;
+        mInjectionComplete = false;
+        Object target = getWho();
+        if (target == mProxyInvocation) target = mBase;
+        if (target == null) {
+            mBase = null;
+            mProxyInvocation = null;
+            return; // HookManager records SKIPPED_NO_TARGET, never installed.
         }
-        ScanClass scanClass = this.getClass().getAnnotation(ScanClass.class);
+        mBase = target;
+        Class<?>[] interfaces = MethodParameterUtils.getAllInterface(mBase.getClass());
+        if (interfaces.length == 0) throw new IllegalStateException("Injection target implements no proxy interfaces");
+        mProxyInvocation = Proxy.newProxyInstance(mBase.getClass().getClassLoader(), interfaces, this);
+        mMethodHookMap.clear();
+        onBindMethod();
+        for (Class<?> declaredClass : getClass().getDeclaredClasses()) initAnnotation(declaredClass);
+        ScanClass scanClass = getClass().getAnnotation(ScanClass.class);
         if (scanClass != null) {
             for (Class<?> aClass : scanClass.value()) {
-                for (Class<?> declaredClass : aClass.getDeclaredClasses()) {
-                    initAnnotation(declaredClass);
-                }
+                for (Class<?> declaredClass : aClass.getDeclaredClasses()) initAnnotation(declaredClass);
             }
         }
+        // Do not expose a partially configured proxy to other threads.
+        if (!onlyProxy) inject(mBase, mProxyInvocation);
+        mInjectionComplete = true;
     }
 
     protected void initAnnotation(Class<?> clazz) {
@@ -74,8 +86,8 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
             if (!TextUtils.isEmpty(name)) {
                 try {
                     addMethodHook(name, (MethodHook) clazz.newInstance());
-                } catch (Throwable t) {
-                    t.printStackTrace();
+                } catch (ReflectiveOperationException failure) {
+                    throw new IllegalStateException("Cannot create hook " + clazz.getName(), failure);
                 }
             }
         }
@@ -85,8 +97,8 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
             for (String name : value) {
                 try {
                     addMethodHook(name, (MethodHook) clazz.newInstance());
-                } catch (Throwable t) {
-                    t.printStackTrace();
+                } catch (ReflectiveOperationException failure) {
+                    throw new IllegalStateException("Cannot create hook " + clazz.getName(), failure);
                 }
             }
         }
@@ -117,8 +129,8 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
         if (methodHook == null || !methodHook.isEnable()) {
             try {
                 return method.invoke(mBase, args);
-            } catch (Throwable e) {
-                throw e.getCause();
+            } catch (InvocationTargetException failure) {
+                throw failure.getCause();
             }
         }
 

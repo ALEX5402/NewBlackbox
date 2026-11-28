@@ -55,7 +55,7 @@ android {
     }
     applicationVariants.configureEach { variant ->
         variant.outputs.configureEach { output ->
-            output.outputFileName = "BlackBox_${variant.versionName}_${output.baseName}.apk"
+            output.outputFileName = "AetherBox_${variant.versionName}_${output.baseName}.apk"
         }
     }
 }

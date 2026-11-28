@@ -18,11 +18,13 @@ public class ContentProviderCompat {
         ContentProviderClient client = acquireContentProviderClientRetry(context, uri, retryCount);
         try {
             if (client == null) {
-                throw new IllegalAccessException();
+                throw new IllegalAccessException("Content provider could not be acquired after bounded retries");
             }
             return client.call(method, arg, extras);
         } catch (RemoteException e) {
-            throw new IllegalAccessException(e.getMessage());
+            IllegalAccessException failure = new IllegalAccessException("Remote content provider call failed");
+            failure.initCause(e);
+            throw failure;
         } finally {
             releaseQuietly(client);
         }
@@ -30,15 +32,10 @@ public class ContentProviderCompat {
 
 
     private static ContentProviderClient acquireContentProviderClient(Context context, Uri uri) {
-        try {
-            if (VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
-                return context.getContentResolver().acquireUnstableContentProviderClient(uri);
-            }
-            return context.getContentResolver().acquireContentProviderClient(uri);
-        } catch (SecurityException e) {
-            e.printStackTrace();
+        if (VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
+            return context.getContentResolver().acquireUnstableContentProviderClient(uri);
         }
-        return null;
+        return context.getContentResolver().acquireContentProviderClient(uri);
     }
 
     public static ContentProviderClient acquireContentProviderClientRetry(Context context, Uri uri, int retryCount) {
