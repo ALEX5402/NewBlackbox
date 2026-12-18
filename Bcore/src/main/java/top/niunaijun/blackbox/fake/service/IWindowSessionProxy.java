@@ -64,6 +64,20 @@ public class IWindowSessionProxy extends BinderInvocationStub {
 
     @ProxyMethod("addToDisplayAsUser")
     public static class AddToDisplayAsUser extends AddToDisplay {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // The container process runs as the host user, while the virtual app uid encodes
+            // the virtual user (usually user 0). WindowManagerService rejects a window whose
+            // requested user differs from the caller's user on multi-user hosts, so always
+            // request the window as the host user.
+            // Layout: addToDisplayAsUser(window, [seq,] attrs, viewVisibility, displayId,
+            //          userId, ...) -- the userId is the last int before the out parameters.
+            int userIdIndex = (args.length > 1 && args[1] instanceof Integer) ? 5 : 4;
+            if (args.length > userIdIndex && args[userIdIndex] instanceof Integer) {
+                args[userIdIndex] = BlackBoxCore.getHostUserId();
+            }
+            return super.hook(who, method, args);
+        }
     }
 
     @ProxyMethod("relayout")
